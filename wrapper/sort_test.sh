@@ -116,5 +116,28 @@ rule "$ws/BUILD.bazel" sh_library x
 run "$ws" check
 [[ $code -eq 0 ]] || fail "disabled: exit $code: $out"
 
+# A rule bigger than one pipe write (64 KB) with `# keep` near its top stays put, every run.
+# Before, has_keep piped the rule from sed into `grep -q`, which quit at `# keep`; sed then
+# died of SIGPIPE, pipefail failed the pipe, and the rule counted as movable: some runs said
+# "a goes before z".
+ws="$TEST_TMPDIR/big_keep"
+new_ws "$ws"
+b="$ws/BUILD.bazel"
+{
+    printf 'sh_library(\n    name = "z",  # keep\n    data = [\n'
+    awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "        \"data/file_%05d.txt\",\n", i }'
+    printf '    ],\n)\n\n'
+} >"$b"
+rule "$b" sh_library a
+size="$(wc -c <"$b")"
+((size > 70000)) || fail "big_keep: the BUILD file is only $size bytes, want over 70000"
+for i in $(seq 1 50); do
+    run "$ws" check
+    if [[ $code -ne 0 ]]; then
+        fail "big_keep: run $i: exit $code: $out"
+        break
+    fi
+done
+
 ((failed == 0)) && echo PASS
 exit $failed
