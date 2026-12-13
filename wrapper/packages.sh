@@ -163,10 +163,16 @@ full_labels() { awk '$1 !~ /:/ { n = split($1, part, "/"); sub(/^[^ ]+/, $1 ":" 
 
 # has_keep <build file> <start line> <end line>: the rule, or a comment line directly above it,
 # holds `# keep`.
+# One awk reads the file itself, with no pipe: `sed | grep -q` under pipefail failed when grep
+# found `# keep` and quit before sed had written a big rule, and sed died of SIGPIPE.
 has_keep() {
-    local file="$1" start="$2" end="$3" top="$2"
-    while ((top > 1)) && sed -n "$((top - 1))p" "$file" | grep -q '^[[:space:]]*#'; do
-        top=$((top - 1))
-    done
-    sed -n "${top},${end}p" "$file" | grep -qE '#[[:space:]]*keep([^[:alnum:]_]|$)'
+    awk -v start="$2" -v end="$3" '
+        NR > end { exit }
+        { line[NR] = $0 }
+        END {
+            top = start
+            while (top > 1 && line[top - 1] ~ /^[[:space:]]*#/) top--
+            for (i = top; i <= end; i++) if (line[i] ~ /#[[:space:]]*keep([^[:alnum:]_]|$)/) exit 0
+            exit 1
+        }' "$1"
 }
