@@ -80,8 +80,8 @@ filegroup(
     ) + [
         $prefix + ":all_files"
         for p in subpackages(
-            allow_empty = True,
             include = ["**"],
+            allow_empty = True,
         )
 EOF
     if (($3)); then printf '    ] + [":all_files_deps"],\n'; else printf '    ],\n'; fi

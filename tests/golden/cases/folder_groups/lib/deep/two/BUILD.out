@@ -12,8 +12,8 @@ filegroup(
     ) + [
         "//" + package_name() + "/" + p + ":all_files"
         for p in subpackages(
-            allow_empty = True,
             include = ["**"],
+            allow_empty = True,
         )
     ],
     visibility = ["//:__subpackages__"],

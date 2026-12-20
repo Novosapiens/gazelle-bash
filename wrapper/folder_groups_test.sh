@@ -31,7 +31,7 @@ build() {  # <BUILD file> <text>
 run() {  # <workspace> <mode> [dir...]: sets out and code
     local ws="$1"
     shift
-    out="$(cd "$ws" && BUILD_WORKING_DIRECTORY="$ws" "$groups""$buildozer" "$@" 2>&1)"
+    out="$(cd "$ws" && BUILD_WORKING_DIRECTORY="$ws" "$groups" "$buildozer" "$@" 2>&1)"
     code=$?
 }
 
