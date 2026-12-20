@@ -58,6 +58,22 @@ _TREE = "shell_tree"
 _SUBCOMMAND = "shell_subcommand"
 _DISPATCHER = "shell_dispatcher"
 
+# With `bash_folder_groups true`, a directory's files are one filegroup, so "everything under dir/"
+# is one label and a new file changes no rule outside its own directory. Orion can only write plain
+# values, so the group itself, a glob and the groups of the packages below, is written by
+# `wrapper/folder_groups.sh`; this file publishes its label and generates what it can't glob: the
+# files of other directories that the group's scripts depend on (`_folder_group`).
+_GROUP = "all_files"
+_GROUP_DEPS = "all_files_deps"
+
+# The `ctx.data` key that holds the top directory of the folder groups a package is in (`.` for the
+# workspace root), or "" outside one.
+_GROUP_TOP = "folder_group_top"
+
+# In a folder group, each package also publishes every directory between it and the top one under
+# this provider. A directory with no files of its own has no group and stands for these.
+_SUBTREE = "shell_subtree"
+
 # How many words after a dispatcher are tried as its subcommand, longest first.
 _MAX_SUBCOMMAND_WORDS = 4
 
@@ -78,8 +94,10 @@ aspect.gazelle_rule_kind("bats_test", {
 })
 
 # Native rule, registered so the symbols of generated filegroups are indexed.
+# `srcs` is resolved too: those of `all_files_deps` are dependencies.
 aspect.gazelle_rule_kind("filegroup", {
     "MergeableAttrs": ["srcs"],
+    "ResolveAttrs": ["srcs"],
 })
 
 # --- Shell words -------------------------------------------------------------
@@ -678,6 +696,14 @@ def _visibility(ctx):
 _BAZEL_LINKS = ["bazel-*"]
 
 def _prepare(ctx):
+    # Generation runs bottom-up, so a package learns here, top-down, which groups it is in.
+    top = ctx.data.get(_GROUP_TOP, "")
+    if ctx.properties["bash_folder_groups"]:
+        if not top:
+            ctx.data[_GROUP_TOP] = ctx.rel or "."
+    elif top:
+        fail("gazelle-bash: %s: bash_folder_groups can't be turned off below %s, whose group holds every package under it" % (ctx.rel, top))
+
     sources = {
         "scripts": aspect.SourceExtensions(".bash", ".sh"),
         "bats": aspect.SourceExtensions(".bats"),
@@ -753,13 +779,18 @@ def _target_names(sources):
 def _join(rel, p):
     return path.join(rel, p) if rel else p
 
-def _symbols(ws_path, tree = True):
-    """Symbols for a dependable file: its own path and, with `tree`, every directory above it."""
+def _symbols(ws_path, tree = True, group = None):
+    """Symbols for a dependable file: its own path and, with `tree`, every directory above it.
+
+    `group` is the package's directory when it is in a folder group: that directory and those
+    above it are then the group's to publish, so the file names only the ones below."""
     symbols = [aspect.Symbol(id = ws_path, provider = _PROVIDER)]
     if not tree:
         return symbols
     parent = ws_path.rpartition("/")[0]
     for _ in range(ws_path.count("/") + 1):
+        if group != None and parent == group:
+            break
         symbols.append(aspect.Symbol(id = parent or ".", provider = _TREE))
         if not parent:
             break
@@ -924,6 +955,82 @@ def _data_name(p):
     name = p.replace("/", "_").replace(".", "_")
     return name + "_file" if name == p else name
 
+def _parents(directory):
+    """Every directory above `directory`, nearest first. The workspace root is `.`."""
+    parents = []
+    for _ in range(directory.count("/") + 1):
+        if directory in ("", "."):
+            break
+        directory = directory.rpartition("/")[0] or "."
+        parents.append(directory)
+    return parents
+
+def _publish_directory(ctx, directory, provider, label):
+    """Publishes `directory` under `provider` as `label`. Orion gives an import that finds no symbol
+    of its own provider one of any other, so a path that names the directory without a trailing `/`
+    would take any group published here: the second symbol makes that path find nothing."""
+    ctx.add_symbol(id = directory, provider_type = provider, label = label)
+    ctx.add_symbol(
+        id = directory,
+        provider_type = _PROVIDER,
+        label = aspect.Import(id = directory + " is a directory, so end the path with /", provider = _PROVIDER),
+    )
+
+def _publish_group(ctx, has_files):
+    """Publishes a package's folder group as "everything under" its directory, and the group of
+    the top directory as everything under each directory above that too."""
+    here = ctx.rel or "."
+    top = ctx.data.get(_GROUP_TOP, "")
+    if not has_files and not ctx.has_file("BUILD.bazel") and not ctx.has_file("BUILD"):
+        # No package here, so no group: the groups below stand for it.
+        _publish_directory(
+            ctx,
+            here,
+            _TREE,
+            aspect.Import(id = here, provider = _SUBTREE, multiple = True, optional = True),
+        )
+        return
+    label = aspect.Label(repo = ctx.repo_name, pkg = ctx.rel, name = _GROUP)
+    _publish_directory(ctx, here, _TREE, label)
+    for parent in _parents(here):
+        if here != top and parent == top:
+            break
+        _publish_directory(ctx, parent, _TREE if here == top else _SUBTREE, label)
+
+def _folder_group(ctx, imports):
+    """Generates `all_files_deps`: what the package's libraries and commands (`imports`) depend on
+    outside its directory. A test that names the group then gets what it got from each of their
+    targets. The group's own glob, and the groups below, hold the rest."""
+    outside = []
+    seen = {}
+    for imp in imports:
+        if not ctx.rel or imp.id == ctx.rel or imp.id.startswith(ctx.rel + "/"):
+            continue
+        if (imp.id, imp.provider) not in seen:
+            seen[(imp.id, imp.provider)] = True
+            outside.append(imp)
+    if outside:
+        ctx.targets.add(
+            name = _GROUP_DEPS,
+            kind = "filegroup",
+            attrs = {
+                "srcs": outside,
+                "visibility": ["//visibility:private"],
+            },
+        )
+    else:
+        ctx.targets.remove(_GROUP_DEPS, "filegroup")
+
+def _check_group_names(ctx, used):
+    """Fails when a file's target has a name the folder group needs. `used` maps names to files."""
+    for name in (_GROUP, _GROUP_DEPS):
+        if name in used:
+            fail("gazelle-bash: %s: %s would get the target name %s, which bash_folder_groups uses; rename the file" % (
+                ctx.rel or ".",
+                used[name],
+                name,
+            ))
+
 def _declare(ctx):
     scripts = list(ctx.sources.scripts)
     bats = list(ctx.sources.bats)
@@ -940,7 +1047,13 @@ def _declare(ctx):
                 data_files.append(f.path)
         data_files = sorted(data_files)
 
+    grouped = bool(ctx.data.get(_GROUP_TOP, ""))
+    if grouped:
+        _publish_group(ctx, bool(scripts or bats or data_files))
+
     if not scripts and not bats and not data_files:
+        if grouped:
+            _folder_group(ctx, [])
         return
 
     prefixes = _dir_prefixes(ctx.properties["bash_dir_vars"])
@@ -962,9 +1075,10 @@ def _declare(ctx):
         "explain": {_clean(p): True for p in _list(ctx.properties["bash_explain"])},
     }
     if mode == "package":
-        _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs, opts)
+        _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs, opts, grouped)
         return
 
+    group = ctx.rel if grouped else None
     names = _target_names(scripts + bats)
 
     used = {name: p for p, name in names.items()}
@@ -1005,9 +1119,12 @@ def _declare(ctx):
                 "srcs": [p],
                 "visibility": vis,
             },
-            symbols = _symbols(_join(ctx.rel, p)),
+            symbols = _symbols(_join(ctx.rel, p), group = group),
         )
+    if grouped:
+        _check_group_names(ctx, used)
 
+    group_imports = []
     for file in scripts:
         kind = "sh_test" if file.path.endswith("_test.sh") else "sh_library"
         ws_path = _join(ctx.rel, file.path)
@@ -1020,8 +1137,9 @@ def _declare(ctx):
         if kind != "sh_test":
             attrs["visibility"] = vis
 
-        symbols = _symbols(ws_path, tree = kind != "sh_test")
+        symbols = _symbols(ws_path, tree = kind != "sh_test", group = group)
         if kind != "sh_test":
+            group_imports += data
             for s in _subcommand_symbols(ws_path, file.query_results["content"], opts["subcommands"]):
                 if s.id in subcommand_owner:
                     fail("gazelle-bash: %s and %s both run subcommand %s; list it in one file's `# gazelle-bash: subcommands` comment" % (
@@ -1053,6 +1171,8 @@ def _declare(ctx):
                 },
                 symbols = [aspect.Symbol(id = ws_path, provider = _DISPATCHER)],
             )
+    if grouped:
+        _folder_group(ctx, group_imports)
 
     for file in bats:
         ctx.targets.add(
@@ -1064,18 +1184,18 @@ def _declare(ctx):
             },
         )
 
-def _package_symbols(ctx, files):
+def _package_symbols(ctx, files, group):
     """Symbols for a target that owns several dependable files, without duplicates."""
     seen = {}
     symbols = []
     for p in files:
-        for s in _symbols(_join(ctx.rel, p)):
+        for s in _symbols(_join(ctx.rel, p), group = group):
             if (s.id, s.provider) not in seen:
                 seen[(s.id, s.provider)] = True
                 symbols.append(s)
     return symbols
 
-def _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs, opts):
+def _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs, opts, grouped):
     """`bash_generation_mode package`: one `sh_library` for every library and command in the
     package, one filegroup for its `bash_data_files`, and one target per test.
 
@@ -1083,6 +1203,7 @@ def _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs,
     `<name>_files`. A test whose name would clash with either folds its extension in.
     """
     vis = _visibility(ctx)
+    group = ctx.rel if grouped else None
     tests = [f for f in scripts if f.path.endswith("_test.sh")] + bats
     libs = sorted([f for f in scripts if not f.path.endswith("_test.sh")], key = lambda f: f.path)
 
@@ -1109,6 +1230,8 @@ def _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs,
             ))
         taken[name] = f.path
         names[f.path] = name
+    if grouped:
+        _check_group_names(ctx, taken)
 
     # The targets `file` mode gave these files are stale once the package holds them: remove
     # them, so switching a directory needs no hand cleanup. Orion removes only rules of a kind
@@ -1131,18 +1254,18 @@ def _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs,
                 "srcs": data_files,
                 "visibility": vis,
             },
-            symbols = _package_symbols(ctx, data_files),
+            symbols = _package_symbols(ctx, data_files, group),
         )
 
+    data = []
     if libs:
         own = {_join(ctx.rel, f.path): True for f in libs}
         seen = {}
-        data = []
         for f in libs:
             data += _imports(ctx, f, prefixes, roots, path_dirs, False, seen = seen, own = own, **opts)
         # One target holds every subcommand here, so a test of one of them gains nothing, but
         # the symbols keep it working. A dispatcher gets no target of its own in this mode.
-        symbols = _package_symbols(ctx, [f.path for f in libs])
+        symbols = _package_symbols(ctx, [f.path for f in libs], group)
         taken_ids = {}
         for f in libs:
             for s in _subcommand_symbols(_join(ctx.rel, f.path), f.query_results["content"], opts["subcommands"]):
@@ -1159,6 +1282,8 @@ def _declare_package(ctx, scripts, bats, data_files, prefixes, roots, path_dirs,
             },
             symbols = symbols,
         )
+    if grouped:
+        _folder_group(ctx, data)
 
     for f in tests:
         attrs = {
@@ -1198,6 +1323,12 @@ aspect.orion_extension(
         # match gets a filegroup of its own, eg
         #   # gazelle:bash_data_files docs/**,*.md,tests/fixtures/**
         "bash_data_files": aspect.Property(type = "[]string", default = []),
+        # One filegroup, `all_files`, for a directory's files and those of every package below it. A
+        # rule that depends on the whole directory names that group, not each target under it, so a
+        # new file changes no other directory's BUILD file. Set in the top directory's BUILD file:
+        #   # gazelle:bash_folder_groups true
+        # `wrapper/folder_groups.sh` writes the group.
+        "bash_folder_groups": aspect.Property(type = "bool", default = False),
         # Gazelle's own directive, read here too: who may depend on the libraries and filegroups
         # this extension creates, as labels. Unset, they are visible to the whole repo, eg
         #   # gazelle:default_visibility //tests:__subpackages__,//tools:__pkg__

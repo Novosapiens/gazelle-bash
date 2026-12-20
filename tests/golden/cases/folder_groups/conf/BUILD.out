@@ -1,0 +1,5 @@
+filegroup(
+    name = "defaults_txt",
+    srcs = ["defaults.txt"],
+    visibility = ["//:__subpackages__"],
+)

@@ -17,11 +17,11 @@ bazel_dep(name = "aspect_gazelle_prebuilt", version = "0.0.29")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "bazel_lib", version = "3.8.0")
 
-bazel_dep(name = "gazelle_bash", version = "0.10.1")
+bazel_dep(name = "gazelle_bash", version = "0.11.0")
 git_override(  # until gazelle_bash is on the Bazel Central Registry
     module_name = "gazelle_bash",
     remote = "https://github.com/Novosapiens/gazelle-bash.git",
-    tag = "v0.10.1",
+    tag = "v0.11.0",
 )
 ```
 
@@ -169,6 +169,59 @@ The trade-offs:
 
 Switching an existing directory to `package` removes its per-file targets in the same run, unless they
 have `# keep`.
+
+### One group per folder
+
+A test that reads a whole directory (`ls "$REPO/lib"`) depends on every target under it, each by name. So
+a new file anywhere under `lib` edits that test's rule, and two branches that each add a file conflict
+there, though their files have nothing to do with each other. To name the directory once instead, set this
+in its BUILD file, `lib/BUILD.bazel`:
+
+```starlark
+# gazelle:bash_folder_groups true
+```
+
+That package, and each one below it, then gets a group of its files and of the groups below it:
+
+```starlark
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        ["**"],
+        allow_empty = True,
+        exclude = [
+            "BUILD",
+            "BUILD.bazel",
+        ],
+    ) + [
+        "//" + package_name() + "/" + p + ":all_files"
+        for p in subpackages(
+            allow_empty = True,
+            include = ["**"],
+        )
+    ] + [":all_files_deps"],
+    visibility = ["//:__subpackages__"],
+)
+```
+
+- A rule that depends on the whole of `lib` gets `//lib:all_files`, and one that depends on the whole of
+  `lib/board` gets `//lib/board:all_files`. A rule that names single files still gets only their targets.
+- No file or directory is named in the group, so a new file changes only its own directory's BUILD file,
+  and a new directory only its own.
+- `all_files_deps` lists what the package's scripts depend on in other directories, so the rule gets the
+  files it got from each target. It is there only when there are any.
+- The group holds every file of the directory, also one that has no target (a test, or a file
+  `bash_data_files` doesn't match).
+- A directory with no files of its own has no BUILD file, so no group: a rule that depends on it gets the
+  groups of the packages below it.
+- Bazel fails, naming the missing group, when a package below has none: one under `# gazelle:exclude` or
+  `# gazelle:gazelle_bash disabled`. Add an `all_files` there by hand. Under `update_only`, each directory
+  below that holds scripts needs a BUILD file.
+- A dependency kept by hand (`# keep`) in a script's `data` isn't in `all_files_deps`: add it there too,
+  with `# keep`.
+- A subpackage can't turn the groups off, since the groups above hold it. Removing the directive removes them.
+
+The group is written by `gazelle_bash()`, not by plain `aspect_gazelle()`.
 
 ### A BUILD file per folder
 
@@ -593,14 +646,15 @@ Set these as directives in a BUILD file. Subpackages inherit them.
 | `# gazelle:bash_explain tests/sync.bats` | none | Files, from the workspace root, that print why they get each dependency |
 | `# gazelle:bash_shellcheck_relative_to script` | `workspace` | What a `shellcheck source=` path is relative to |
 | `# gazelle:bash_generation_mode package` | `file` | `file`: one target per script. `package`: one library and one filegroup per directory, one target per test. See "One target per directory" |
+| `# gazelle:bash_folder_groups true` | `false` | One `all_files` filegroup per directory, which a rule that depends on the whole directory names. See "One group per folder" |
 | `# gazelle:bats_tags structure=manual+structure,requires-network` | none | bats tags that become Bazel `tags` on a bats test, as `NAME` or `NAME=tag+tag`. A directive below replaces the one above. See "Tags from bats tags" |
 | `# gazelle:gazelle_bash disabled` | enabled | Turn the extension off for a subtree |
 
 ## Limits
 
-- **Stale targets are removed, tags written from bats tags, and rules sorted, only through
+- **Stale targets are removed, folder groups and tags written, and rules sorted, only through
   `gazelle_bash()`.** Orion doesn't show an extension the existing BUILD file or let it choose where a
-  rule goes, and Gazelle's merge can't own some values of a `tags` list, so these run as separate steps
+  rule goes or write a `glob()`, and Gazelle's merge can't own some values of a `tags` list, so these run as separate steps
   before and after Gazelle, using [buildozer](https://github.com/bazelbuild/buildtools/tree/main/buildozer).
   With plain `aspect_gazelle()`, delete the target of a deleted script by hand.
 - **With plain `aspect_gazelle()`, adding `map_kind` fails** with "a target of kind bats_test with the
@@ -708,6 +762,8 @@ that would break the repo's own generation. Each case can hold:
 | `generation_mode_add` | In `package` mode, a new file adds one line to the existing target's `srcs`, and hand-added attributes survive |
 | `generation_mode_switch` | Switching a directory to `package` mode removes its per-file targets, keeps one with `# keep` and a hand-written `sh_binary`, and replaces a test that held the package's name |
 | `generation_mode_invalid` | An unknown `bash_generation_mode` value fails generation with a clear error |
+| `folder_groups` | `bash_folder_groups`: a test that reads a directory gets its group, also for a directory in the middle and for one with no files of its own; a test that reads the directory above gets the top group; a test that reads one file gets that file; `all_files_deps` holds only what is outside the package |
+| `folder_groups_off` | With the directive gone, both rules of the group are removed |
 | `folder_created` | Under `create_and_update`, a new folder and a nested one each get a BUILD file; an excluded folder and one with no script get none |
 | `folder_renamed` | A `package` mode folder moved with its BUILD file: its targets take the new folder's names, and the labels in another folder follow; a rule with `# keep` and a hand-written `sh_binary` stay |
 | `folder_deleted` | A BUILD file left alone in a deleted folder is removed, and so is the label that pointed into it; one with a directive, or a rule of another kind, stays |
@@ -728,6 +784,11 @@ deleted, a BUILD file left alone in a deleted directory goes, and a renamed dire
 anything; a `load()`, a header comment, a rule of another kind and a rule with `# keep` stay put while a
 rule's own comment moves with it; byte order and names with a space; mapped kinds; directory arguments;
 disabled packages; and a second run changes nothing.
+
+**The groups step on its own** is tested by `//wrapper:folder_groups_test`: check mode reports a missing,
+a changed and a left-over group without changing anything, and a second run finds nothing; `# keep`; the
+visibility of `default_visibility`; a hand-written `all_files` stays where no group applies; and another
+kind of rule with that name is an error.
 
 **The tags step on its own** is tested by `//wrapper:bats_tags_test`: check mode reports a missing and
 a left-over tag without changing anything, and a second run finds nothing; `file_tags`, several tags on

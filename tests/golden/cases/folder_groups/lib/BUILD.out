@@ -1,0 +1,41 @@
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
+
+# gazelle:bash_folder_groups true
+
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        ["**"],
+        allow_empty = True,
+        exclude = [
+            "BUILD",
+            "BUILD.bazel",
+        ],
+    ) + [
+        "//" + package_name() + "/" + p + ":all_files"
+        for p in subpackages(
+            allow_empty = True,
+            include = ["**"],
+        )
+    ] + [":all_files_deps"],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "all_files_deps",
+    srcs = ["//conf:defaults_txt"],
+    visibility = ["//visibility:private"],
+)
+
+sh_library(
+    name = "log",
+    srcs = ["log.sh"],
+    data = ["//conf:defaults_txt"],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "notes_txt",
+    srcs = ["notes.txt"],
+    visibility = ["//:__subpackages__"],
+)

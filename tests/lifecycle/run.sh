@@ -135,5 +135,61 @@ want_no_label //util
 want_eq "packages" "$(bazel query --output=package //... 2>/dev/null | sort | paste -sd' ' -)" "app"
 report "a deleted folder leaves no BUILD file or label behind"
 
+# --- Folder groups: a test that reads a whole folder names its group --------------------------
+# The files the test //app:whole_test gets from the repo, sorted.
+whole_files() {
+    bazel query --output=label 'kind("source file", deps(//app:whole_test)) intersect //...:*' 2>"$log.query" | sort
+}
+# merge_both <branch a> <branch b>: merges both into the current branch with git alone.
+merge_both() {
+    git merge -q --no-edit "$1" >"$log.merge" 2>&1 && git merge -q --no-edit "$2" >>"$log.merge" 2>&1 ||
+        { problem "merging $1 and $2 conflicts: $(tail -3 "$log.merge")"; git merge --abort 2>/dev/null; }
+}
+mkdir -p kit/a kit/b conf
+printf 'conf\n' >conf/settings.txt
+printf 'echo top\n# gazelle-bash: dep //conf/settings.txt\n' >kit/top.sh
+printf 'echo a\n' >kit/a/a.sh
+printf 'echo b\n' >kit/b/b.sh
+printf 'ls "$REPO/kit/"\n' >app/whole_test.sh
+printf 'source "$REPO/kit/a/a.sh"\n' >app/one_test.sh
+chmod +x app/whole_test.sh app/one_test.sh
+regenerate
+before="$(whole_files)"
+[[ "$before" == *"//kit/b:b.sh"* && "$before" == *"//conf:settings.txt"* ]] || problem "//app:whole_test lacks files: $before"
+report "without folder groups, a test that reads a folder names its targets"
+
+printf '\n# gazelle:bash_folder_groups true\n' >>kit/BUILD.bazel
+regenerate
+want_eq "files of //app:whole_test" "$(whole_files)" "$before"
+want_eq "data of //app:whole_test" "$(bazel query --output=label 'labels(data, //app:whole_test)' 2>/dev/null)" "//kit:all_files"
+want_eq "data of //app:one_test" "$(bazel query --output=label 'labels(data, //app:one_test)' 2>/dev/null)" "//kit/a:a"
+report "with folder groups, it names the folder's group and gets the same files"
+
+main="$(git symbolic-ref --short HEAD)"
+for f in a b; do
+    git checkout -qb "file-$f" "$main"
+    printf 'echo new\n' >"kit/$f/new.sh"
+    regenerate
+    want_eq "BUILD files changed by kit/$f/new.sh" "$(git status --porcelain -- '*BUILD.bazel' | awk '{ print $2 }')" "kit/$f/BUILD.bazel"
+    report "a new file in kit/$f changes only that folder's BUILD file"
+done
+for f in c d; do
+    git checkout -qb "folder-$f" "$main"
+    mkdir -p "kit/$f"
+    printf 'echo new\n' >"kit/$f/new.sh"
+    regenerate
+    want_eq "BUILD files changed by kit/$f/" "$(git status --porcelain -uall -- '*BUILD.bazel' | awk '{ print $2 }')" "kit/$f/BUILD.bazel"
+    report "a new folder kit/$f changes no other folder's BUILD file"
+done
+git checkout -q "$main"
+merge_both file-a file-b
+merge_both folder-c folder-d
+regenerate
+want_eq "files changed by //:gazelle after the merges" "$(git status --porcelain)" ""
+for f in kit/a:new.sh kit/b:new.sh kit/c:new.sh kit/d:new.sh; do
+    whole_files | grep -qxF "//$f" || problem "//app:whole_test lacks //$f"
+done
+report "branches that each add a file or a folder merge with plain git"
+
 echo "repo and logs: $work"
 exit $failed

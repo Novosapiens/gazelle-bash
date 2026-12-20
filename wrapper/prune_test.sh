@@ -142,5 +142,20 @@ if command -v git >/dev/null; then
         fail "git: want only //a:gone, got exit $code: $out"
 fi
 
+# A BUILD file left alone in a deleted directory of a folder group goes too: its group's two rules
+# don't keep it. Outside a folder group, a hand-written all_files does.
+ws="$TEST_TMPDIR/grouped"
+new_ws "$ws"
+all_files=$'filegroup(\n    name = "all_files",\n    srcs = glob(["**"]),\n)\n\nfilegroup(\n    name = "all_files_deps",\n    srcs = ["//conf"],\n)\n\n'
+mkdir -p "$ws/lib" "$ws/mine"
+printf '# gazelle:bash_folder_groups true\n' >"$ws/lib/BUILD.bazel"
+for d in lib/gone mine/gone; do
+    stale_lib "$ws/$d/BUILD.bazel" old old.sh
+    printf '%s' "$all_files" >>"$ws/$d/BUILD.bazel"
+done
+run "$ws" fix
+[[ ! -e "$ws/lib/gone" ]] || fail "grouped: lib/gone is still there: $out"
+[[ -e "$ws/mine/gone/BUILD.bazel" ]] || fail "grouped: mine/gone's BUILD file was removed: $out"
+
 ((failed == 0)) && echo PASS
 exit $failed

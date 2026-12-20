@@ -24,7 +24,8 @@
 # renamed, and Gazelle generates them again under its new name.
 #
 # A BUILD file left alone in its directory, with no `# gazelle:` directive or `# keep` and no
-# rule that isn't stale, is deleted, with the directory: the directory was deleted.
+# rule that isn't stale, is deleted, with the directory: the directory was deleted. The two rules
+# of a folder group (`all_files`, `all_files_deps`) don't keep it: folder_groups.sh wrote them.
 #
 # A rule of a kind that a `map_kind` maps in its package takes the mapped kind, keeping its
 # attributes. Orion fails on it otherwise ("a target of kind bats_test with the same name
@@ -158,12 +159,17 @@ done <"$tmp/candidates"
 # around, and a deleted folder's BUILD file is otherwise all that is left of it). A BUILD file
 # with a `# gazelle:` directive, a `# keep` or a rule of another kind stays.
 orphans=()
+grouped=$'\n'"$(printf '%s\n' "$plan_out" | sed -n 's/^GROUP [^ ]* //p')"$'\n'
 while IFS= read -r p; do
     [[ "$p" == "." ]] && continue
     file="$(build_file_of "$p")"
     [[ "$(ls -A "$p")" == "$(basename "$file")" ]] || continue
     grep -qE '^[[:space:]]*#[[:space:]]*(gazelle:|keep([^[:alnum:]_]|$))' "$file" && continue
-    total="$(bz 'print label' "$(label_for "$p" '*')" | grep -c . || true)"
+    rules="$(bz 'print label' "$(label_for "$p" '*')" | full_labels)"
+    if [[ "$grouped" == *$'\n'"$p"$'\n'* ]]; then
+        rules="$(grep -vxF -e "//$p:all_files" -e "//$p:all_files_deps" <<<"$rules" || true)"
+    fi
+    total="$(grep -c . <<<"$rules" || true)"
     gone_here=0
     for s in ${stale[@]+"${stale[@]}"}; do
         l="${s%% *}"

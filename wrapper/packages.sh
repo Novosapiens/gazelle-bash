@@ -26,7 +26,9 @@ list_build_files() {
 # "GROUPKIND <kind>" for sh_library and filegroup and the kinds mapped from them, then
 # "PKG <dir> <generation mode>" for each package Gazelle would visit with gazelle_bash enabled
 # ("." for the root), each followed by "MAP <dir> <kind> <mapped kind>" for each kind a
-# `map_kind` maps there, and by "TAGS <dir> <mapping>" when a `# gazelle:bats_tags` applies there.
+# `map_kind` maps there, by "TAGS <dir> <mapping>" when a `# gazelle:bats_tags` applies there, and
+# by "GROUP <visibility> <dir>" when a `# gazelle:bash_folder_groups true` does: the labels of the
+# nearest `# gazelle:default_visibility`, split on commas, else the whole repo.
 # "BATSKIND <kind>" names bats_test and the kinds mapped from it. Packages Gazelle skips (`# gazelle:exclude`,
 # `# gazelle:gazelle_bash disabled`) are left out, and so are those outside the [dir...] given.
 plan() {
@@ -86,6 +88,21 @@ plan() {
                 p = parent(p)
             }
         }
+        # 1 when package p is in a folder group: its own setting, or the nearest one above it.
+        function grouped(p) {
+            while (1) {
+                if (p in group) return group[p] == "true"
+                if (p == ".") return 0
+                p = parent(p)
+            }
+        }
+        function visibility_of(p) {
+            while (1) {
+                if ((p in vis) && vis[p] != "") return vis[p]
+                if ((p in vis) || p == ".") return "//:__subpackages__"
+                p = parent(p)
+            }
+        }
         function wanted(p,    i, n, d) {
             if (dirs == "") return 1
             n = split(dirs, d, " ")
@@ -117,6 +134,12 @@ plan() {
                 else if (w[1] == "gazelle_bash" && n >= 2) state[p] = w[2]
                 else if (w[1] == "bash_generation_mode" && n >= 2) gen[p] = w[2]
                 else if (w[1] == "bats_tags") tagmap[p] = (n >= 2) ? w[2] : ""
+                else if (w[1] == "bash_folder_groups") group[p] = (n >= 2) ? w[2] : ""
+                else if (w[1] == "default_visibility") {
+                    vis[p] = ""
+                    for (i = 2; i <= n; i++) if (w[i] != "") vis[p] = vis[p] (vis[p] == "" ? "" : ",") w[i]
+                    gsub(/,+/, ",", vis[p])
+                }
                 else if (w[1] == "map_kind" && n >= 3 && (w[2] in base)) {
                     kinds[w[3]] = 1
                     if (w[2] in tests) tests[w[3]] = 1
@@ -144,6 +167,7 @@ plan() {
                     if (to != "" && to != k) print "MAP " p " " k " " to
                 }
                 if (tags_of(p) != "") print "TAGS " p " " tags_of(p)
+                if (grouped(p)) print "GROUP " visibility_of(p) " " p
             }
         }
     '

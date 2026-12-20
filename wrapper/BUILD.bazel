@@ -5,6 +5,7 @@ exports_files(
     [
         "advise.sh",
         "bats_tags.sh",
+        "folder_groups.sh",
         "packages.sh",
         "prune_stale.sh",
         "run_gazelle.sh",
@@ -67,5 +68,21 @@ sh_test(
     srcs = ["advise_test.sh"],
     data = ["advise.sh"],
     env = {"ADVISE": "$(rlocationpath advise.sh)"},
+    deps = ["@bazel_tools//tools/bash/runfiles"],
+)
+
+sh_test(
+    name = "folder_groups_test",
+    size = "small",
+    srcs = ["folder_groups_test.sh"],
+    data = [
+        "folder_groups.sh",
+        "packages.sh",
+        "@buildozer",
+    ],
+    env = {
+        "BUILDOZER": "$(rlocationpath @buildozer)",
+        "GROUPS_STEP": "$(rlocationpath folder_groups.sh)",
+    },
     deps = ["@bazel_tools//tools/bash/runfiles"],
 )

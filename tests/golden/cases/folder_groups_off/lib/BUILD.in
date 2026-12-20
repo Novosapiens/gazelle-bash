@@ -1,0 +1,33 @@
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
+
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        ["**"],
+        allow_empty = True,
+        exclude = [
+            "BUILD",
+            "BUILD.bazel",
+        ],
+    ) + [
+        "//" + package_name() + "/" + p + ":all_files"
+        for p in subpackages(
+            allow_empty = True,
+            include = ["**"],
+        )
+    ] + [":all_files_deps"],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "all_files_deps",
+    srcs = ["//conf:c"],
+    visibility = ["//visibility:private"],
+)
+
+sh_library(
+    name = "log",
+    srcs = ["log.sh"],
+    data = ["//conf:c"],
+    visibility = ["//:__subpackages__"],
+)

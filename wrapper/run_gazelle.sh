@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs prune_stale.sh, then the aspect_gazelle runner it wraps, then advise.sh on what the
-# runner printed, then bats_tags.sh and sort_rules.sh. A template: gazelle_bash() in //:defs.bzl fills in the @@...@@ values.
+# runner printed, then folder_groups.sh, bats_tags.sh and sort_rules.sh. A template: gazelle_bash() in //:defs.bzl fills in the @@...@@ values.
 #
 #   bazel run //:gazelle [-- gazelle args...]
 #
-# In check mode, all four still run, so the output shows the stale targets, the BUILD diff,
-# the tags that differ and the rules out of order together; it fails if any finds something.
+# In check mode, all five still run, so the output shows the stale targets, the BUILD diff,
+# the folder groups and the tags that differ and the rules out of order together; it fails if any finds something.
 
 # --- begin runfiles.bash initialization v3 ---
 set -uo pipefail; set +e; f=bazel_tools/tools/bash/runfiles/runfiles.bash
@@ -27,6 +27,7 @@ mode="@@MODE@@"
 buildozer="$(rlocation "@@BUILDOZER@@")"
 runner="$(rlocation "@@RUNNER@@")"
 prune="$(rlocation "@@PRUNE@@")"
+folder_groups="$(rlocation "@@GROUPS@@")"
 sort_rules="$(rlocation "@@SORT@@")"
 bats_tags="$(rlocation "@@TAGS@@")"
 advise="$(rlocation "@@ADVISE@@")"
@@ -69,6 +70,14 @@ if [[ $generated -ne 0 && "$mode" == "fix" ]]; then
 fi
 
 set +e
+step "$folder_groups"
+grouped=$?
+set -e
+if [[ $grouped -ne 0 && "$mode" == "fix" ]]; then
+    exit $grouped
+fi
+
+set +e
 step "$bats_tags"
 tagged=$?
 set -e
@@ -82,5 +91,6 @@ sorted=$?
 set -e
 ((pruned == 0)) || exit $pruned
 ((generated == 0)) || exit $generated
+((grouped == 0)) || exit $grouped
 ((tagged == 0)) || exit $tagged
 exit $sorted

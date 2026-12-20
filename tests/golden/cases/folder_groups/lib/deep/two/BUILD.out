@@ -1,0 +1,26 @@
+load("@rules_shell//shell:sh_library.bzl", "sh_library")
+
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        ["**"],
+        allow_empty = True,
+        exclude = [
+            "BUILD",
+            "BUILD.bazel",
+        ],
+    ) + [
+        "//" + package_name() + "/" + p + ":all_files"
+        for p in subpackages(
+            allow_empty = True,
+            include = ["**"],
+        )
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+sh_library(
+    name = "b",
+    srcs = ["b.sh"],
+    visibility = ["//:__subpackages__"],
+)

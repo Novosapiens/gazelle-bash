@@ -1,0 +1,40 @@
+load("@bazel_lib//lib:bats.bzl", "bats_test")
+
+bats_test(
+    name = "above",
+    srcs = ["above.bats"],
+    data = [
+        "//conf:defaults_txt",
+        "//lib:all_files",
+    ],
+)
+
+bats_test(
+    name = "deep",
+    srcs = ["deep.bats"],
+    data = [
+        "//lib/deep/one:all_files",
+        "//lib/deep/two:all_files",
+    ],
+)
+
+bats_test(
+    name = "one",
+    srcs = ["one.bats"],
+    data = ["//lib:log"],
+)
+
+bats_test(
+    name = "part",
+    srcs = ["part.bats"],
+    data = ["//lib/board:all_files"],
+)
+
+bats_test(
+    name = "whole",
+    srcs = ["whole.bats"],
+    data = [
+        "//lib:all_files",
+        "//lib/board:pr",
+    ],
+)
