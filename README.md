@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.svg" width="96" alt="gazelle_bash logo"></p>
+
 # gazelle_bash
 
 A [Gazelle](https://github.com/bazel-contrib/bazel-gazelle) extension that writes Bazel BUILD targets for
