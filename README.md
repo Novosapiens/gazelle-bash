@@ -290,8 +290,11 @@ each BUILD file's rules by name, so a new rule goes where its name puts it:
 - They swap places among themselves, in byte order of their names (`run`, `run-check`, `run_files`): a
   `load()`, a comment block between rules and a rule of another kind, such as a hand-written `sh_binary`,
   stay where they are. A rule takes the comment lines directly above it along.
-- A rule with `# keep`, or with it in a comment line directly above, stays where it is.
+- A rule with `# keep`, in it or in a comment line directly above, is sorted like any other, and none of
+  its lines change: `# keep` protects what the rule says, not its place in the file.
 - The first run after upgrading reorders an existing BUILD file once; later runs only place new rules.
+  Up to v0.11.0 a rule with `# keep` stayed where it was, so upgrading from there reorders a file with
+  such rules once more.
 
 `gazelle.check` doesn't change anything: it names each BUILD file whose rules are out of order and fails.
 
@@ -780,12 +783,13 @@ Review the `git diff` after `--update`. It records whatever the plugin did, righ
 **The stale-target step on its own** is tested by `//wrapper:prune_test`: check mode reports without
 changing anything, a second run finds nothing, directory arguments limit it, git-ignored directories are
 skipped, a tracked BUILD file that was deleted doesn't stop it, a file name with a space never counts as
-deleted, a BUILD file left alone in a deleted directory goes, and a renamed directory's targets are found.
+deleted, a BUILD file left alone in a deleted directory goes, a renamed directory's targets are found, and
+a big rule with `# keep` is kept.
 
 **The sort step on its own** is tested by `//wrapper:sort_test`: check mode reports without changing
-anything; a `load()`, a header comment, a rule of another kind and a rule with `# keep` stay put while a
-rule's own comment moves with it; byte order and names with a space; mapped kinds; directory arguments;
-disabled packages; and a second run changes nothing.
+anything; a `load()`, a header comment and a rule of another kind stay put while a rule's own comment
+moves with it; a new rule among rules with `# keep` moves only itself; byte order and names with a
+space; mapped kinds; directory arguments; disabled packages; and a second run changes nothing.
 
 **The groups step on its own** is tested by `//wrapper:folder_groups_test`: check mode reports a missing,
 a changed and a left-over group without changing anything, and a second run finds nothing; `# keep`; the

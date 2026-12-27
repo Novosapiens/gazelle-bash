@@ -14,16 +14,16 @@ my_sh_test(
     srcs = ["c_test.sh"],
 )
 
-my_sh_library(
-    name = "lib",
-    srcs = ["lib.sh"],
-    visibility = ["//:__subpackages__"],
-)
-
 # keep
 my_sh_test(
     name = "kept_test",
     srcs = ["kept_test.sh"],
+)
+
+my_sh_library(
+    name = "lib",
+    srcs = ["lib.sh"],
+    visibility = ["//:__subpackages__"],
 )
 
 sh_binary(
