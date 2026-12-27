@@ -39,7 +39,7 @@ run() {  # <workspace> <mode> [dir...]: sets out and code
 names() { grep -o 'name = "[^"]*"' "$1" | sed 's/name = //; s/"//g' | paste -sd' ' -; }
 
 # Out of order, with what must stay put: a load(), a comment block, a hand-written rule of
-# another kind, a rule with `# keep`; and a comment that belongs to the rule it is above.
+# another kind; and a comment that belongs to the rule it is above. A rule with `# keep` moves.
 ws="$TEST_TMPDIR/order"
 new_ws "$ws"
 b="$ws/a/BUILD.bazel"
@@ -59,7 +59,7 @@ run "$ws" check
 
 run "$ws" fix
 [[ $code -eq 0 ]] || fail "fix: exit $code: $out"
-[[ "$(names "$b")" == "b tool z c m" ]] || fail "fix: want b tool z c m, got $(names "$b")"
+[[ "$(names "$b")" == "b tool c m z" ]] || fail "fix: want b tool c m z, got $(names "$b")"
 head -4 "$b" | grep -q '^# A header.$' || fail "fix: the header moved"
 grep -B1 'bats_test(' "$b" | grep -q '^# The test of b.$' || fail "fix: the comment above b didn't move with it"
 grep -q '"b.bats"' "$b" || fail "fix: b lost its srcs"
@@ -116,28 +116,33 @@ rule "$ws/BUILD.bazel" sh_library x
 run "$ws" check
 [[ $code -eq 0 ]] || fail "disabled: exit $code: $out"
 
-# A rule bigger than one pipe write (64 KB) with `# keep` near its top stays put, every run.
-# Before, has_keep piped the rule from sed into `grep -q`, which quit at `# keep`; sed then
-# died of SIGPIPE, pipefail failed the pipe, and the rule counted as movable: some runs said
-# "a goes before z".
-ws="$TEST_TMPDIR/big_keep"
+# Rules with `# keep` on an attribute, on a list entry and directly above: a new rule added at the
+# end goes to its place, and the others stay in name order around it, every line kept.
+ws="$TEST_TMPDIR/keep"
 new_ws "$ws"
 b="$ws/BUILD.bazel"
-{
-    printf 'sh_library(\n    name = "z",  # keep\n    data = [\n'
-    awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "        \"data/file_%05d.txt\",\n", i }'
-    printf '    ],\n)\n\n'
-} >"$b"
 rule "$b" sh_library a
-size="$(wc -c <"$b")"
-((size > 70000)) || fail "big_keep: the BUILD file is only $size bytes, want over 70000"
-for i in $(seq 1 50); do
-    run "$ws" check
-    if [[ $code -ne 0 ]]; then
-        fail "big_keep: run $i: exit $code: $out"
-        break
-    fi
-done
+rule "$b" sh_library c
+rule "$b" sh_library e 'timeout = "moderate",  # keep'
+rule "$b" sh_library g 'data = ["x"],  # keep'
+printf '# keep\n' >>"$b"
+rule "$b" sh_library i
+rule "$b" sh_library k 'timeout = "moderate",  # keep'
+sorted="$(cat "$b")"
+run "$ws" check
+[[ $code -eq 0 ]] || fail "keep: check of a sorted file: exit $code: $out"
+rule "$b" sh_library b
+run "$ws" fix
+[[ $code -eq 0 ]] || fail "keep: exit $code: $out"
+[[ "$(names "$b")" == "a b c e g i k" ]] || fail "keep: want a b c e g i k, got $(names "$b")"
+# Without b's block (3 lines and the blank one after it), the file is as it was.
+[[ "$(awk '/^sh_library\($/ { getline l; if (l ~ /"b"/) { getline; getline; next } print; print l; next } { print }' "$b")" == "$sorted" ]] ||
+    fail "keep: a rule other than b changed: $(cat "$b")"
+after="$(cat "$b")"
+run "$ws" check
+[[ $code -eq 0 ]] || fail "keep: check after fix: exit $code: $out"
+run "$ws" fix
+[[ "$(cat "$b")" == "$after" && -z "$out" ]] || fail "keep: a second fix changed something: $out"
 
 ((failed == 0)) && echo PASS
 exit $failed

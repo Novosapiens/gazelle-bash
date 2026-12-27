@@ -13,7 +13,9 @@
 # and filegroup, and the kinds a `map_kind` maps them to. They swap places among themselves, by
 # byte order of their names: every other line stays where it is, a load(), a comment block, a
 # hand-written rule of another kind. A rule takes the comment lines directly above it along.
-# A rule that holds `# keep`, or has it in a comment line directly above, stays where it is.
+# A rule with `# keep` is sorted too, its lines unchanged: `# keep` protects what the rule says,
+# not its place. Held in place, it would end up on the wrong side of a neighbour each time a new
+# rule moved the ones around it down.
 #
 # Packages Gazelle skips are skipped, as in prune_stale.sh.
 #
@@ -41,7 +43,7 @@ done <<<"$pkgs" >"$tmp/rules.cmd"
 # buildozer exits 3 when a command changes nothing.
 "$buildozer" -types "$kinds" -f "$tmp/rules.cmd" 2>/dev/null >"$tmp/rules" || true
 
-# One "<dir>\t<start>\t<end>\t<name>" line per rule that may move, in file order.
+# One "<dir>\t<start>\t<end>\t<name>" line per rule, in file order.
 while IFS= read -r line; do
     # A package or a name can hold a space; the line numbers can't.
     end="${line##* }"
@@ -59,15 +61,14 @@ while IFS= read -r line; do
     dir="${pkg:-.}"
     file="$(build_file_of "$dir")"
     [[ -f "$file" && "$start" =~ ^[0-9]+$ && "$end" =~ ^[0-9]+$ ]] || continue
-    has_keep "$file" "$start" "$end" && continue
     printf '%s\t%s\t%s\t%s\n' "$dir" "$start" "$end" "$name"
-done <"$tmp/rules" | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2n >"$tmp/movable"
+done <"$tmp/rules" | LC_ALL=C sort -t "$(printf '\t')" -k1,1 -k2,2n >"$tmp/sortable"
 
 unsorted=0
 while IFS= read -r dir; do
     file="$(build_file_of "$dir")"
     # "<index>\t<start>\t<end>\t<name>" per block, in file order.
-    awk -F '\t' -v d="$dir" '$1 == d { print ++n "\t" $2 "\t" $3 "\t" $4 }' "$tmp/movable" >"$tmp/blocks"
+    awk -F '\t' -v d="$dir" '$1 == d { print ++n "\t" $2 "\t" $3 "\t" $4 }' "$tmp/sortable" >"$tmp/blocks"
     (($(wc -l <"$tmp/blocks") > 1)) || continue
     # The blocks' indexes in name order: the block each slot gets.
     LC_ALL=C sort -t "$(printf '\t')" -k4,4 "$tmp/blocks" | cut -f1 >"$tmp/order"
@@ -109,7 +110,7 @@ while IFS= read -r dir; do
         11) unsorted=$((unsorted + 1)) ;;
         *) exit "$status" ;;
     esac
-done < <(cut -f1 "$tmp/movable" | uniq)
+done < <(cut -f1 "$tmp/sortable" | uniq)
 
 if ((unsorted)); then
     echo "gazelle-bash: $unsorted BUILD file(s) with rules out of order. Run: bazel run //:gazelle" >&2

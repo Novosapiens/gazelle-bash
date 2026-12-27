@@ -10,12 +10,6 @@ sh_binary(
     srcs = ["gone_binary.sh"],
 )
 
-# keep
-sh_library(
-    name = "kept_by_comment",
-    srcs = ["gone_kept.sh"],
-)
-
 sh_library(
     name = "from_genrule",
     srcs = ["generated.sh"],
@@ -26,16 +20,22 @@ filegroup(
     srcs = glob(["*.txt"]),
 )
 
+sh_library(
+    name = "kept",
+    srcs = ["kept.sh"],
+    visibility = ["//:__subpackages__"],
+)
+
 genrule(
     name = "make_generated",
     outs = ["generated.sh"],
     cmd = "touch $@",
 )
 
+# keep
 sh_library(
-    name = "kept",
-    srcs = ["kept.sh"],
-    visibility = ["//:__subpackages__"],
+    name = "kept_by_comment",
+    srcs = ["gone_kept.sh"],
 )
 
 filegroup(

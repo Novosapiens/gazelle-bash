@@ -157,5 +157,26 @@ run "$ws" fix
 [[ ! -e "$ws/lib/gone" ]] || fail "grouped: lib/gone is still there: $out"
 [[ -e "$ws/mine/gone/BUILD.bazel" ]] || fail "grouped: mine/gone's BUILD file was removed: $out"
 
+# A rule bigger than one pipe write (64 KB) with `# keep` near its top is kept, every run.
+# Before, has_keep piped the rule from sed into `grep -q`, which quit at `# keep`; sed then
+# died of SIGPIPE, pipefail failed the pipe, and some runs missed the `# keep`.
+ws="$TEST_TMPDIR/big_keep"
+new_ws "$ws"
+b="$ws/BUILD.bazel"
+{
+    printf 'sh_library(\n    name = "z",  # keep\n    srcs = ["gone.sh"],\n    data = [\n'
+    awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "        \"data/file_%05d.txt\",\n", i }'
+    printf '    ],\n)\n'
+} >"$b"
+size="$(wc -c <"$b")"
+((size > 70000)) || fail "big_keep: the BUILD file is only $size bytes, want over 70000"
+for i in $(seq 1 50); do
+    run "$ws" check
+    if [[ $code -ne 0 ]]; then
+        fail "big_keep: run $i: exit $code: $out"
+        break
+    fi
+done
+
 ((failed == 0)) && echo PASS
 exit $failed

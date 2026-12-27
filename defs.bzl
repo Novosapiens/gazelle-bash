@@ -82,8 +82,8 @@ def gazelle_bash(name = "gazelle", languages = [], extensions = [], with_check =
 
     Then the rules of those kinds in each BUILD file are sorted by name, among
     the places they hold, so a new rule goes where its name puts it, not at the end. A rule
-    with `# keep` stays where it is. `name.check` fails on a BUILD file whose rules are out of
-    order.
+    with `# keep` is sorted too, its lines unchanged. `name.check` fails on a BUILD file whose
+    rules are out of order.
     """
     exts = [_AXL] + [e for e in extensions if native.package_relative_label(e) != _AXL]
     inner = "_%s_orion" % name
